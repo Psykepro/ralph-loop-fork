@@ -148,7 +148,8 @@ fi
 # rule-gated hooks.
 if [[ -d "_project" ]]; then
   mkdir -p "$WORKTREE_ABS/_project"
-  git ls-files --others -- _project | while IFS= read -r f; do
+  # WHY: --others lists gitignored files; _project/scratch/ is throwaway and can be GBs.
+  git ls-files --others -- _project ':(exclude)_project/scratch' | while IFS= read -r f; do
     # Same concurrent-session race tolerance as the .claude/ overlay above.
     if [[ ! -e "$f" ]]; then
       echo "⚠️  skipping _project overlay file (vanished before copy, likely a concurrent session): $f" >&2
