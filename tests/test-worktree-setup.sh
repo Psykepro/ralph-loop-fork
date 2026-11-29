@@ -376,6 +376,29 @@ fi
 git -C "$REPO6" worktree remove --force "$ABS6" 2>/dev/null
 rm -rf "$REPO6"
 
+echo -e "${YELLOW}Test 7: the default _project/ overlay skips ignored _project/scratch/ but still copies other ignored files${NC}"
+
+REPO7=$(mktemp -d -t wt-setup-test7-XXXX)
+cd "$REPO7"
+git init -q -b main
+git config user.email t@t.local
+git config user.name t
+mkdir -p _project/progress/in-progress _project/scratch _project/aeos/runtime/bin
+printf '_project/scratch/\n_project/aeos/runtime/\n' > .gitignore
+echo "# Checklist" > _project/progress/in-progress/checklist.md
+git add -f .gitignore _project/progress/in-progress/checklist.md
+git commit -qm "fixture"
+MAIN_HEAD7=$(git rev-parse HEAD)
+echo "big" > _project/scratch/big.bin
+echo "bin" > _project/aeos/runtime/bin/vulnscan
+
+ABS7=$(bash "$SETUP_WT" "loop7" ".worktrees/loop7" "ralph/loop7" "$MAIN_HEAD7" "_project/progress/in-progress" 2>/dev/null)
+[[ ! -e "$ABS7/_project/scratch/big.bin" ]] && pass "_project/scratch/ not copied by default overlay" || fail "_project/scratch/big.bin leaked into worktree" ""
+[[ -f "$ABS7/_project/aeos/runtime/bin/vulnscan" ]] && pass "ignored _project/aeos/runtime/ still copied" || fail "_project/aeos/runtime/bin/vulnscan missing" ""
+
+git -C "$REPO7" worktree remove --force "$ABS7" 2>/dev/null
+rm -rf "$REPO7"
+
 echo ""
 echo "========================================"
 echo "Test Results"
