@@ -248,7 +248,11 @@ git log main..ralph/<loop-id> --oneline
 # Merge (or cherry-pick) into main
 git merge ralph/<loop-id>
 
-# Remove the worktree and delete the branch
+# Remove the worktree and delete the branch.
+# AEOS projects (.claude/scripts/worktree-gc.py exists) deny a hand
+# `git worktree remove`; run this from the primary checkout instead:
+python3 .claude/scripts/worktree-gc.py --apply --only .worktrees/<loop-id>
+# Other projects:
 git worktree remove .worktrees/<loop-id>
 git branch -D ralph/<loop-id>
 ```
