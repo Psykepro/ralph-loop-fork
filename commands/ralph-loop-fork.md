@@ -144,7 +144,7 @@ Behaviour:
 - Creates worktree at `<worktree-base>/<loop-id>` on branch `ralph/<loop-id>` (override either with `--worktree-base` and `--branch`), forked from `--base-ref`.
 - Copies CLAUDE.md, a curated subset of `.claude/` (skills, commands, settings), the checklist directory, all `.env*` files, and any `--copy-paths` entries.
 - Launches the initial Claude session via herdr pointing at the worktree. All forked sessions continue inside the worktree without further intervention.
-- `cancel-ralph-fork` detects the worktree and prints `git merge / git worktree remove / git branch -D` commands — the worktree itself is left in place so you can inspect or merge first.
+- `cancel-ralph-fork` detects the worktree and prints `git merge / git worktree remove / git branch -D` commands (in AEOS projects, where a hand `git worktree remove` is denied, `python3 .claude/scripts/worktree-gc.py --apply --only <path>` replaces the remove step) — the worktree itself is left in place so you can inspect or merge first.
 
 `--worktree` is **not** compatible with `--resume` (resume runs from the existing worktree directly).
 

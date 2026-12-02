@@ -25,6 +25,19 @@ if [[ -t 2 ]]; then RED_E=$'\033[1;31m'; RST_E=$'\033[0m'; else RED_E=""; RST_E=
 if [[ -t 1 ]]; then GRN_O=$'\033[1;32m'; RST_O=$'\033[0m'; else GRN_O=""; RST_O=""; fi
 
 # Print a red bordered error block. Usage: _err "title" ["detail" ...]
+# Worktree removal advice: AEOS projects deny a hand `git worktree remove`
+# and ship worktree-gc.py; other projects use plain git.
+_worktree_remove_cmd() {
+  local common root
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=""
+  root="${common%/.git}"
+  if [[ -n "$common" && -f "$root/.claude/scripts/worktree-gc.py" ]]; then
+    echo "python3 .claude/scripts/worktree-gc.py --apply --only $1"
+  else
+    echo "git worktree remove $1"
+  fi
+}
+
 _err() {
   local msg="$1"; shift
   echo "" >&2
@@ -308,6 +321,10 @@ WORKTREE MODE:
     git merge ralph/<loop-id>
     git worktree remove <worktree-base>/<loop-id>
     git branch -D ralph/<loop-id>
+  In AEOS projects (those with .claude/scripts/worktree-gc.py) a hand
+  `git worktree remove` is denied; remove the worktree with this instead,
+  run from the primary checkout:
+    python3 .claude/scripts/worktree-gc.py --apply --only <worktree-base>/<loop-id>
 
 CHECKLIST VALIDATION:
   - When using --completion-promise, the loop validates checklist completion
@@ -678,7 +695,7 @@ fi
 if [[ "$WORKTREE" == "true" ]] && [[ "$RESUME" != "true" ]]; then
   WORKTREE_TARGET="$WORKTREE_BASE/$LOOP_ID"
   if [[ -e "$WORKTREE_TARGET" ]]; then
-    _err "Worktree path already exists: $WORKTREE_TARGET" "Remove it first: git worktree remove $WORKTREE_TARGET"
+    _err "Worktree path already exists: $WORKTREE_TARGET" "Remove it first: $(_worktree_remove_cmd "$WORKTREE_TARGET")"
     exit 1
   fi
   if git rev-parse --verify "refs/heads/$BRANCH_NAME" >/dev/null 2>&1; then
@@ -1127,7 +1144,7 @@ if [[ "$WORKTREE" == "true" ]]; then
   echo ""
   echo " When the loop finishes, merge or discard the branch:"
   echo "   git merge $BRANCH_NAME"
-  echo "   git worktree remove $WORKTREE_PATH_ABS"
+  echo "   $(_worktree_remove_cmd "$WORKTREE_PATH_ABS")"
   echo "   git branch -D $BRANCH_NAME"
   echo "================================================================="
   exit 0

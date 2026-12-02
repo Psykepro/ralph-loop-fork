@@ -70,6 +70,19 @@ fi
 #
 # Prints "" (silent) when the candidate is self-consistent, or a non-empty
 # reason string when it should be treated as a stray/foreign snapshot.
+# Worktree removal advice: AEOS projects deny a hand `git worktree remove`
+# and ship worktree-gc.py; other projects use plain git.
+_worktree_remove_cmd() {
+  local common root
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=""
+  root="${common%/.git}"
+  if [[ -n "$common" && -f "$root/.claude/scripts/worktree-gc.py" ]]; then
+    echo "python3 .claude/scripts/worktree-gc.py --apply --only $1"
+  else
+    echo "git worktree remove $1"
+  fi
+}
+
 loop_dir_staleness_reason() {
   local candidate_dir="$1" loop_id="$2" scanned_root="$3"
   local state_file="$candidate_dir/state.json"
@@ -391,10 +404,10 @@ cancel_loop() {
       echo "To merge and remove:"
       if [[ -n "$branch" ]]; then
         echo "  git merge $branch"
-        echo "  git worktree remove $worktree_path"
+        echo "  $(_worktree_remove_cmd "$worktree_path")"
         echo "  git branch -D $branch"
       else
-        echo "  git worktree remove $worktree_path"
+        echo "  $(_worktree_remove_cmd "$worktree_path")"
       fi
     else
       # Worktree dir was manually removed but the branch may still exist.
@@ -404,7 +417,11 @@ cancel_loop() {
         echo ""
         echo "Worktree directory $worktree_path no longer exists."
         echo "Branch $guessed_branch still exists. To remove:"
-        echo "  git worktree prune"
+        if [[ "$(_worktree_remove_cmd x)" == python3* ]]; then
+          echo "  $(_worktree_remove_cmd "$worktree_path")   # clears the leftover worktree record"
+        else
+          echo "  git worktree prune"
+        fi
         echo "  git branch -D $guessed_branch"
       fi
     fi
