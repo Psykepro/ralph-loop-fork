@@ -1316,12 +1316,49 @@ debug_log "CLAUDE_PLUGIN_ROOT: ${CLAUDE_PLUGIN_ROOT:-not set}"
 HOOK_INPUT=$(cat)
 debug_log "Hook input received: ${#HOOK_INPUT} bytes"
 
+# True when spawn-sweep-hook.py would do nothing, decided without starting a
+# process: no ralph-fork dir in the project, or a fresh `.last-sweep` stamp at
+# a registry dir known without reading settings. Any doubt returns 1 (run it).
+sweep_is_noop() {
+  local project="${CLAUDE_PROJECT_DIR:-}" reg="" folder="spawn-registry"
+  [[ -n "$project" ]] || return 1
+  [[ -d "$project/.claude/ralph-fork" ]] || return 0
+  if [[ -n "${SPAWN_REGISTRY_DIR:-}" ]]; then
+    [[ "$SPAWN_REGISTRY_DIR" == /* ]] && reg="$SPAWN_REGISTRY_DIR"
+  elif [[ -d "$project/.git" ]] \
+      && [[ "$(<"$project/_project/project-settings.json")" != *spawn-lineage* ]] \
+      && [[ "$(<"$project/.claude/ralph-fork/config.json")" != *spawn-lineage* ]]; then
+    if [[ -d "$project/_project" ]]; then reg="$project/_project/aeos/runtime/$folder"; else reg="$project/.claude/$folder"; fi
+  fi
+  [[ -n "$reg" && -f "$reg/.last-sweep" ]] || return 1
+  # -mmin -1439: one minute inside the module's 24 h window, so a skip never outlives it
+  [[ -n "$(find "$reg/.last-sweep" -mmin -1439 2>/dev/null)" ]]
+}
+
+# True when no directory from PWD up holds a ralph-fork loop folder: every later
+# step needs one (find_project_root), so the hook would exit 0 silently anyway.
+no_loop_folder_above_pwd() {
+  local dir="$PWD" d
+  while [[ "$dir" != "/" ]]; do
+    for d in "$dir"/.claude/ralph-fork/* "$dir"/.claude/ralph-fork/.[!.]*; do
+      [[ -d "$d" ]] && return 1
+    done
+    dir="${dir%/*}"; [[ -n "$dir" ]] || dir=/
+  done
+  return 0
+}
+
 # Spawn-registry rotation/retention sweep [ASYNC, fail-open]. Deliberately
 # BEFORE every early exit below (no-loop sessions still write/age rows).
-if command -v python3 >/dev/null 2>&1; then
+if command -v python3 >/dev/null 2>&1 && ! sweep_is_noop; then
   SWEEP_ERR=$(printf '%s' "$HOOK_INPUT" | python3 "$(dirname "$0")/spawn-sweep-hook.py" 2>&1 >/dev/null) \
     || debug_log "spawn-sweep hook failed: $SWEEP_ERR"
   [[ -n "${SWEEP_ERR:-}" ]] && debug_log "spawn-sweep: $SWEEP_ERR"
+fi
+
+if no_loop_folder_above_pwd; then
+  debug_log "No ralph-fork loop folder at or above PWD - not a ralph session, exiting"
+  exit 0
 fi
 
 PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(dirname "$(dirname "$0")")}"
