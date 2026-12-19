@@ -4,7 +4,7 @@
 #
 # Creates a git worktree on a new branch and populates it with the files
 # needed to run the loop in isolation: CLAUDE.md, the full .claude/ dir, the
-# full _project/ dir, the checklist directory, .env* files, and any
+# _project/ dir (minus what a sparse checkout leaves out), the checklist directory, .env* files, and any
 # user-supplied extra paths.
 #
 # Usage:
@@ -77,6 +77,29 @@ git worktree add "$WORKTREE_PATH" -b "$BRANCH" "$BASE_REF" >&2
 # Resolve absolute path now that the dir exists.
 WORKTREE_ABS="$(cd "$WORKTREE_PATH" && pwd)"
 
+# A post-checkout hook may have made the worktree sparse (AEOS rule worktree-checkout leaves old agent artifacts out). The overlays
+# below copy only paths inside that definition, so a left-out folder is not refilled from the primary.
+WT_SPARSE=0
+if [[ "$(git -C "$WORKTREE_ABS" config --get core.sparseCheckout 2>/dev/null)" == "true" ]]; then
+  WT_SPARSE=1
+fi
+in_checkout() {
+  if [[ "$WT_SPARSE" -eq 1 ]]; then
+    git -C "$WORKTREE_ABS" sparse-checkout check-rules
+  else
+    cat
+  fi
+}
+# bring_back PATH: a path the caller named explicitly (checklist dir, --copy-paths) is put back into a sparse definition.
+bring_back() {
+  [[ "$WT_SPARSE" -eq 1 ]] || return 0
+  local probe="${1%/}"
+  [[ -d "$1" ]] && probe="$probe/x"
+  if [[ -z "$(printf '%s\n' "$probe" | git -C "$WORKTREE_ABS" sparse-checkout check-rules)" ]]; then
+    git -C "$WORKTREE_ABS" sparse-checkout add "/${1%/}" >&2
+  fi
+}
+
 # If the source repo tracks .claude/ralph-fork/.archive/ in git (common when
 # completed loops are committed), `git worktree add` will have brought it
 # along. The archive is irrelevant in a fresh worktree and its nested .claude
@@ -113,7 +136,7 @@ fi
 # list, never a hand-maintained one that can go stale.
 if [[ -d ".claude" ]]; then
   mkdir -p "$WORKTREE_ABS/.claude"
-  git ls-files --others -- .claude | while IFS= read -r f; do
+  git ls-files --others -- .claude | in_checkout | while IFS= read -r f; do
     # 2026-08-31: `git ls-files --others` is a snapshot; on a shared checkout
     # with other concurrent sessions actively creating/deleting untracked
     # files (e.g. a skill-creator run mid-write under .claude/skills/), a
@@ -149,7 +172,7 @@ fi
 if [[ -d "_project" ]]; then
   mkdir -p "$WORKTREE_ABS/_project"
   # WHY: --others lists gitignored files; _project/scratch/ is throwaway and can be GBs.
-  git ls-files --others -- _project ':(exclude)_project/scratch' | while IFS= read -r f; do
+  git ls-files --others -- _project ':(exclude)_project/scratch' | in_checkout | while IFS= read -r f; do
     # Same concurrent-session race tolerance as the .claude/ overlay above.
     if [[ ! -e "$f" ]]; then
       echo "⚠️  skipping _project overlay file (vanished before copy, likely a concurrent session): $f" >&2
@@ -198,6 +221,7 @@ fi
 # clobber its gitdir pointer. Users with root-level checklists rely on
 # `git worktree add` to bring tracked files along, or use --copy-paths.
 if [[ -n "$CHECKLIST_DIR" ]] && [[ "$CHECKLIST_DIR" != "." ]] && [[ -d "$CHECKLIST_DIR" ]]; then
+  bring_back "$CHECKLIST_DIR"
   mkdir -p "$WORKTREE_ABS/$CHECKLIST_DIR"
   git ls-files --others -- "$CHECKLIST_DIR" | while IFS= read -r f; do
     if [[ -d "$f" ]]; then
@@ -232,6 +256,7 @@ for src in "$@"; do
     continue
   fi
   dest="$WORKTREE_ABS/$src"
+  bring_back "$src"
   if [[ -d "$src" ]]; then
     mkdir -p "$dest"
     git ls-files --others -- "$src" | while IFS= read -r f; do

@@ -399,6 +399,37 @@ ABS7=$(bash "$SETUP_WT" "loop7" ".worktrees/loop7" "ralph/loop7" "$MAIN_HEAD7" "
 git -C "$REPO7" worktree remove --force "$ABS7" 2>/dev/null
 rm -rf "$REPO7"
 
+echo -e "${YELLOW}Test 8: a sparse checkout made by a post-checkout hook stays sparse: overlays skip left-out paths, named paths come back${NC}"
+REPO8=$(mktemp -d -t wt-setup-test8-XXXX)
+cd "$REPO8"
+git init -q -b main
+git config user.email t@t.local
+git config user.name t
+mkdir -p _project/progress/in-progress _project/sub-agents/cat/old _project/sub-agents/cat/kept
+echo "# Checklist" > _project/progress/in-progress/checklist.md
+echo "old" > _project/sub-agents/cat/old/output.md
+echo "kept" > _project/sub-agents/cat/kept/output.md
+git add -A && git commit -qm "fixture"
+MAIN_HEAD8=$(git rev-parse HEAD)
+mkdir -p _project/sub-agents/cat/wip && echo "draft" > _project/sub-agents/cat/wip/output.md
+echo "note" > _project/sub-agents/cat/old/untracked.md
+cat > .git/hooks/post-checkout <<'HOOK'
+#!/bin/sh
+[ "$1" = "0000000000000000000000000000000000000000" ] || exit 0
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+git sparse-checkout set --no-cone '/*' '!/_project/sub-agents/cat/old/' '!/_project/sub-agents/cat/kept/' '!/_project/sub-agents/cat/wip/'
+HOOK
+chmod +x .git/hooks/post-checkout
+ABS8=$(bash "$SETUP_WT" "loop8" ".worktrees/loop8" "ralph/loop8" "$MAIN_HEAD8" "_project/progress/in-progress" _project/sub-agents/cat/kept 2>/dev/null)
+[[ ! -e "$ABS8/_project/sub-agents/cat/old/output.md" ]] && pass "left-out tracked unit stays off disk" || fail "left-out unit was materialized" ""
+[[ ! -e "$ABS8/_project/sub-agents/cat/wip/output.md" ]] && pass "untracked file under a left-out unit not copied" || fail "_project overlay copied a left-out untracked file" ""
+[[ ! -e "$ABS8/_project/sub-agents/cat/old/untracked.md" ]] && pass "untracked file inside a left-out tracked unit not copied" || fail "overlay copied into a left-out unit" ""
+[[ -f "$ABS8/_project/sub-agents/cat/kept/output.md" ]] && pass "a --copy-paths entry is brought back into the checkout" || fail "--copy-paths entry stayed left out" ""
+[[ -f "$ABS8/_project/progress/in-progress/checklist.md" ]] && pass "checklist present" || fail "checklist missing" ""
+[[ -z "$(git -C "$ABS8" status --porcelain)" ]] && pass "sparse worktree is clean" || fail "sparse worktree not clean" "$(git -C "$ABS8" status --porcelain)"
+git -C "$REPO8" worktree remove --force "$ABS8" 2>/dev/null
+rm -rf "$REPO8"
+
 echo ""
 echo "========================================"
 echo "Test Results"
