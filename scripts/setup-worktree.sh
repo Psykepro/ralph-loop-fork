@@ -66,6 +66,9 @@ if ! git rev-parse --verify --quiet "${BASE_REF}^{commit}" >/dev/null 2>&1; then
   exit 1
 fi
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib-session-launch.sh"
+WORKTREE_PATH=$(worktree_anchor_path "$WORKTREE_PATH") || exit 1
+
 # Create parent dir for the worktree (e.g. .worktrees/).
 mkdir -p "$(dirname "$WORKTREE_PATH")"
 

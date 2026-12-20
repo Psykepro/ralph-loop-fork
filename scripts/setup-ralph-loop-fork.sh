@@ -688,6 +688,13 @@ if [[ -z "$BRANCH_NAME" ]]; then
   BRANCH_NAME="ralph/$LOOP_ID"
 fi
 
+# A launch from inside a linked worktree anchors a relative --worktree-base at the primary root,
+# so the new worktree is a sibling; the preflight, rollback and hints below all see the anchored path.
+if [[ "$WORKTREE" == "true" ]]; then
+  source "$PLUGIN_ROOT/scripts/lib-session-launch.sh"
+  WORKTREE_BASE=$(worktree_anchor_path "$WORKTREE_BASE") || exit 1
+fi
+
 # Pre-flight checks for worktree mode: in non-worktree mode the duplicate-loop
 # guard below catches a re-run with the same --name. In worktree mode the
 # first run moved state out of the cwd, so that guard misses; surface a
