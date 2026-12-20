@@ -227,9 +227,12 @@ def new_spawn_id() -> str:
 
 
 def spawn_row(spawner: str, parent: Optional[Dict[str, Any]] = None, child: Optional[Dict[str, Any]] = None,
-              loop: Optional[Dict[str, Any]] = None, spawn_id: Optional[str] = None) -> Dict[str, Any]:
+              loop: Optional[Dict[str, Any]] = None, spawn_id: Optional[str] = None,
+              origin: Optional[str] = None) -> Dict[str, Any]:
     row: Dict[str, Any] = {"v": SCHEMA_V, "type": "spawn", "spawn_id": spawn_id or new_spawn_id(),
                            "ts": _now(), "spawner": spawner}
+    if origin:
+        row["origin"] = origin  # machine key of the PC that started the spawn
     if _clean(parent):
         row["parent"] = _clean(parent)
     row["child"] = _clean(child)
@@ -487,10 +490,11 @@ def well_formed(e: Any) -> bool:
         child, parent, loop = e.get("child"), e.get("parent"), e.get("loop")
         if not (_opt(child, dict) and _opt(parent, dict) and _opt(loop, dict)):
             return False
-        return (all(_opt((child or {}).get(k), str) for k in ("name", "pane_id", "workspace_id", "kind"))
+        return (all(_opt((child or {}).get(k), str) for k in ("name", "pane_id", "workspace_id", "kind", "machine"))
                 and all(_opt((parent or {}).get(k), str) for k in ("session_id", "name"))
                 and all(_opt((loop or {}).get(k), str) for k in ("loop_id", "prev_spawn_id"))
-                and _opt((loop or {}).get("iteration"), int) and _opt(e.get("spawner"), str) and _opt(e.get("ts"), str))
+                and _opt((loop or {}).get("iteration"), int) and _opt(e.get("spawner"), str) and _opt(e.get("ts"), str)
+                and _opt(e.get("origin"), str))
     if t == "bind":
         return isinstance(e.get("session_id"), str) and _opt(e.get("source"), str)
     return True
