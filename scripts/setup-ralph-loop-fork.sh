@@ -808,6 +808,23 @@ else
   # No launcher-session tracking: the launcher is not a herdr-spawned agent
   ORIGINAL_SESSION=""
 
+  # Launcher lineage: the Claude session running this script; outside one (a loop started over ssh from
+  # another PC) the SPAWN_PARENT_SESSION_ID / SPAWN_ORIGIN_MACHINE that launcher passed, so rows link back to it.
+  LAUNCHER_SESSION_ID="${CLAUDE_CODE_SESSION_ID:-}"
+  LAUNCHER_ORIGIN_JSON="null"
+  if [[ -z "$LAUNCHER_SESSION_ID" && -n "${SPAWN_PARENT_SESSION_ID:-}" ]]; then
+    if [[ "$SPAWN_PARENT_SESSION_ID" =~ ^[A-Za-z0-9-]{1,64}$ ]]; then
+      LAUNCHER_SESSION_ID="$SPAWN_PARENT_SESSION_ID"
+      if [[ "${SPAWN_ORIGIN_MACHINE:-}" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
+        LAUNCHER_ORIGIN_JSON="\"$SPAWN_ORIGIN_MACHINE\""
+      elif [[ -n "${SPAWN_ORIGIN_MACHINE:-}" ]]; then
+        echo "⚠️  SPAWN_ORIGIN_MACHINE is not a machine key (lowercase letters, digits, -); the loop rows record no origin PC" >&2
+      fi
+    else
+      echo "⚠️  SPAWN_PARENT_SESSION_ID is not a session id; the loop rows record no launcher session" >&2
+    fi
+  fi
+
   # State machine flags:
   # - awaiting_checklist_update: LLM should update checklist, then hook spawns new session
   # - awaiting_confirmation: LLM confirmed promise, hook verifies boxes then triggers on-completion
@@ -823,7 +840,8 @@ else
   "total_iterations": 0,
   "session_number": 1,
   "session_id": "$SESSION_ID",
-  "launcher_session_id": "${CLAUDE_CODE_SESSION_ID:-}",
+  "launcher_session_id": "$LAUNCHER_SESSION_ID",
+  "launcher_origin_machine": $LAUNCHER_ORIGIN_JSON,
   "completion_promise": $COMPLETION_PROMISE_JSON,
   "prompt": $(echo "$PROMPT" | jq -Rs .),
   "preserve_final_session": $PRESERVE_FINAL_SESSION,

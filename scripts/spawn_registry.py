@@ -852,6 +852,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     sp.add_argument("--iteration", type=int)
     sp.add_argument("--prev-spawn-id")
     sp.add_argument("--spawn-id")
+    sp.add_argument("--origin", help="machine key of the PC that started the spawn, when not this one")
     bp = sub.add_parser("bind")
     bp.add_argument("--spawn-id", required=True)
     bp.add_argument("--session-id", required=True)
@@ -881,7 +882,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return _cmd_write(args, lambda: spawn_row(
             args.spawner, {"session_id": psid, "name": args.parent_name},
             {"name": args.name, "kind": args.kind, "pane_id": args.pane_id, "workspace_id": args.workspace_id},
-            loop, args.spawn_id))
+            loop, args.spawn_id, args.origin))
     if args.cmd == "bind":
         return _cmd_write(args, lambda: bind_row(args.spawn_id, args.session_id, args.source))
     if args.cmd == "end":

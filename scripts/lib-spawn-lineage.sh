@@ -12,7 +12,8 @@
 #   spawn_lineage_record [pane_id] [workspace_id]   # before the agent starts (bind race)
 #   spawn_lineage_abort <reason>                    # if the launch then fails
 # The loop node is synthesized at read time from `loop_id`; its parent is the
-# launcher session stored in state.json as launcher_session_id.
+# launcher session stored in state.json as launcher_session_id; a loop started
+# from another PC also stores that PC as launcher_origin_machine (row `origin`).
 
 _SL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SPAWN_HERDR_ENV=()
@@ -34,6 +35,7 @@ spawn_lineage_begin() {
   [[ -n "$dir" ]] || { _sl_warn "resolve returned no dir: $resolved"; return 0; }
   id="sp-$( (uuidgen 2>/dev/null || head -c 16 /dev/urandom | xxd -p) | tr -d '-' | tr 'A-Z' 'a-z' | head -c 12)"
   _SL_LAUNCHER=$(jq -r '.launcher_session_id // ""' "$_SL_STATE" 2>/dev/null) || _SL_LAUNCHER=""
+  _SL_ORIGIN=$(jq -r '.launcher_origin_machine // ""' "$_SL_STATE" 2>/dev/null) || _SL_ORIGIN=""
   _SL_PREV=$(jq -r '[.spawned_sessions[]?.spawn_id // empty | select(. != "")] | last // ""' "$_SL_STATE" 2>/dev/null) || _SL_PREV=""
   local kv=("SPAWN_REGISTRY_DIR=$dir" "SPAWN_ID=$id" "SPAWN_PARENT_NAME=ralph-loop $_SL_LOOP")
   [[ -n "$_SL_LAUNCHER" ]] && kv+=("SPAWN_PARENT_SESSION_ID=$_SL_LAUNCHER")
@@ -53,6 +55,7 @@ spawn_lineage_record() {
   [[ -n "${2:-}" ]] && args+=(--workspace-id "$2")
   [[ -n "$_SL_LAUNCHER" ]] && args+=(--parent-session-id "$_SL_LAUNCHER")
   [[ -n "$_SL_PREV" ]] && args+=(--prev-spawn-id "$_SL_PREV")
+  [[ -n "$_SL_ORIGIN" ]] && args+=(--origin "$_SL_ORIGIN")
   _sl_reg "${args[@]}" >/dev/null || { _sl_warn "spawn row write failed"; SPAWN_LINEAGE_ID=""; return 0; }
   _SL_RECORDED=1
 }

@@ -27,6 +27,7 @@ cat > "$STUBS/herdr" <<'H'
 #!/bin/bash
 { printf 'CALL: '; for a in "$@"; do printf '%q ' "$a"; done; printf '\n'; } >> "$STUB_LOG"
 case "${1:-} ${2:-}" in
+  "status ") echo "status: running";;
   "workspace create") echo '{"result":{"root_pane":{"pane_id":"wT:p1","workspace_id":"wT"},"workspace":{"workspace_id":"wT"}}}';;
   "agent start") echo "ROWS_AT_AGENT_START=$(cat "$PWD"/.claude/spawn-registry/spawns*.jsonl 2>/dev/null | grep -c '"type":"spawn"')" >> "$STUB_LOG"
     [[ -n "${STUB_FAIL_START:-}" ]] && exit 1; echo '{"result":{}}';;
@@ -122,6 +123,34 @@ FP_A=$(bash "$SCRIPT_DIR/hooks/stop-hook-fork.sh" --fingerprint "$R10/c.md" "$R1
 PATH="$STUBS:$PATH" bash "$HERDR_FORK" lp 2 "$R10" >/dev/null 2>&1
 FP_B=$(bash "$SCRIPT_DIR/hooks/stop-hook-fork.sh" --fingerprint "$R10/c.md" "$R10" /nonexistent)
 check "fingerprint unchanged after a spawn row is appended" "[[ -n '$FP_A' && '$FP_A' == '$FP_B' ]]" "$FP_A vs $FP_B"
+
+echo "Test 10: a loop started from another PC records the launcher's origin on every row"
+R11="$TMP/r11"; mk_repo "$R11" remote-parent-1
+jq '. + {launcher_origin_machine: "peer-a"}' "$R11/.claude/ralph-fork/lp/state.json" > "$R11/s.tmp" && mv "$R11/s.tmp" "$R11/.claude/ralph-fork/lp/state.json"
+: > "$STUB_LOG"
+PATH="$STUBS:$PATH" bash "$HERDR_FORK" lp 2 "$R11" >/dev/null 2>&1
+PATH="$STUBS:$PATH" bash "$HERDR_FORK" lp 3 "$R11" >/dev/null 2>&1
+check "both iteration rows carry origin peer-a" \
+  "[[ \$(rows '$R11' | grep '\"type\":\"spawn\"' | jq -r '.origin' | sort -u) == peer-a && \$(rows '$R11' | grep -c '\"type\":\"spawn\"') -eq 2 ]]" "$(rows "$R11")"
+check "the rows keep the remote parent session" "[[ \$(rows '$R11' | grep '\"type\":\"spawn\"' | jq -r '.parent.session_id' | sort -u) == remote-parent-1 ]]"
+check "no origin on a loop started on this PC" "[[ \$(rows '$R1' | grep '\"type\":\"spawn\"' | jq -r '.origin // \"none\"' | sort -u) == none ]]" "$(rows "$R1")"
+
+echo "Test 11: setup takes the launcher from the lineage env only when it runs outside a Claude session"
+SETUP="$SCRIPT_DIR/scripts/setup-ralph-loop-fork.sh"
+S1="$TMP/s1"; mkdir -p "$S1"; git -C "$S1" init -q; echo "- [ ] t" > "$S1/c.md"
+st() { jq -r "$2" "$S1/.claude/ralph-fork/$1/state.json" 2>/dev/null || echo NO_STATE; }
+(cd "$S1" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_CODE_SESSION_ID SPAWN_PARENT_SESSION_ID=aaaa1111-2222-4333-8444-555566667777 \
+  SPAWN_ORIGIN_MACHINE=peer-a PATH="$STUBS:$PATH" bash "$SETUP" --checklist c.md --name ssh1 >/dev/null 2>&1)
+check "over ssh: launcher = SPAWN_PARENT_SESSION_ID" "[[ \$(st ssh1 .launcher_session_id) == aaaa1111-2222-4333-8444-555566667777 ]]" "$(st ssh1 .)"
+check "over ssh: launcher_origin_machine = SPAWN_ORIGIN_MACHINE" "[[ \$(st ssh1 .launcher_origin_machine) == peer-a ]]" "$(st ssh1 .)"
+(cd "$S1" && env -u CLAUDE_PROJECT_DIR CLAUDE_CODE_SESSION_ID=bbbb1111-2222-4333-8444-555566667777 SPAWN_PARENT_SESSION_ID=aaaa1111-2222-4333-8444-555566667777 \
+  SPAWN_ORIGIN_MACHINE=peer-a PATH="$STUBS:$PATH" bash "$SETUP" --checklist c.md --name local1 >/dev/null 2>&1)
+check "in a Claude session: launcher = that session, its own inherited SPAWN_* ignored" \
+  "[[ \$(st local1 .launcher_session_id) == bbbb1111-2222-4333-8444-555566667777 && \$(st local1 '.launcher_origin_machine // \"none\"') == none ]]" "$(st local1 .)"
+OUT=$(cd "$S1" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_CODE_SESSION_ID SPAWN_PARENT_SESSION_ID=aaaa1111-2222-4333-8444-555566667777 \
+  SPAWN_ORIGIN_MACHINE='Bad Host"' PATH="$STUBS:$PATH" bash "$SETUP" --checklist c.md --name bad1 2>&1 >/dev/null)
+check "a malformed origin is dropped loudly, the loop still starts" \
+  "[[ \$(st bad1 '.launcher_origin_machine // \"none\"') == none && \$(st bad1 .launcher_session_id) == aaaa1111-2222-4333-8444-555566667777 ]] && grep -q 'SPAWN_ORIGIN_MACHINE' <<<\"\$OUT\"" "$OUT"
 
 echo ""
 echo "Passed: $PASSED  Failed: $FAILED"
