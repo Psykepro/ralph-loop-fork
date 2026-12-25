@@ -632,6 +632,50 @@ CLEANUP_EOF
 }
 
 # ============================================================================
+# UNSAVED WORK GATE: a worktree loop is not marked complete while the project's
+# `worktree-gc.py --unsaved` names work that exists only in that folder. Exit 3
+# refuses, at most UNSAVED_MAX_REFUSALS times; a BLOCKER.md, a failing or slow
+# check and a project without the check never hold the loop.
+# ============================================================================
+UNSAVED_MAX_REFUSALS=3
+refuse_if_unsaved() {
+  local wt main_root checker out rc count dir
+  wt=$(jq -r '.worktree_path // empty' "$STATE_FILE" 2>/dev/null)
+  [[ -n "$wt" && -d "$wt" ]] || return 0
+  main_root="${wt%/.worktrees/*}"
+  [[ "$main_root" != "$wt" ]] || return 0
+  checker="$main_root/.claude/scripts/worktree-gc.py"
+  grep -qs -- '"--unsaved"' "$checker" || { debug_log "UNSAVED: no --unsaved check in this project"; return 0; }
+  for dir in "$(dirname "${CHECKLIST_PATH:-$wt/none}")" "$wt"; do
+    [[ -f "$dir/BLOCKER.md" ]] && return 0
+  done
+  out=$(cd "$main_root" && CLAUDE_PROJECT_DIR="$main_root" perl -e 'alarm shift; exec @ARGV' \
+    "${UNSAVED_CHECK_TIMEOUT_S:-120}" python3 "$checker" --unsaved "$wt" 2>&1)
+  rc=$?
+  [[ $rc -eq 0 ]] && return 0
+  out=$(printf '%s' "$out" | tail -n 1)
+  if [[ $rc -ne 3 ]]; then
+    info "Ralph Loop Fork [$LOOP_ID]: the unsaved-work check failed (exit $rc): $out. Completing without it."
+    update_state "$STATE_FILE" ".unsaved_check_failed = $(jq -n --arg s "exit $rc: $out" '$s')"
+    return 0
+  fi
+  count=$(jq -r '.unsaved_refusals // 0' "$STATE_FILE" 2>/dev/null)
+  if [[ ${count:-0} -ge $UNSAVED_MAX_REFUSALS ]]; then
+    info "Ralph Loop Fork [$LOOP_ID]: completing after $count refusals with work still unsaved: $out"
+    update_state "$STATE_FILE" ".unsaved_left = $(jq -n --arg s "$out" '$s')"
+    return 0
+  fi
+  update_state "$STATE_FILE" ".unsaved_refusals = $((${count:-0} + 1))"
+  jq -n --arg out "$out" --arg msg "Ralph [$LOOP_ID]: unsaved work, completion refused" '{
+    "decision": "block",
+    "reason": ("The loop is not complete yet: this folder holds " + $out +
+      " When that passes, finish the way you just did (repeat <confirmed>YES</confirmed> if you sent it). If something outside your control prevents it, write BLOCKER.md next to the checklist and stop."),
+    "systemMessage": $msg
+  }'
+  exit 0
+}
+
+# ============================================================================
 # TRIGGER 0 — worktree-gc completion-promise teardown
 # (chore-worktree-gc-2026-08-05, AEOS "ai-agentic-coding-ready-now" repo)
 # ============================================================================
@@ -908,8 +952,8 @@ count_undelivered_notifications() {
   last_assistant_line=$(grep -n '"role":"assistant"' "$transcript" 2>/dev/null | tail -1 | cut -d: -f1)
   [[ -z "$last_assistant_line" ]] && last_assistant_line=0
 
-  local count
-  count=$(tail -n +"$((last_assistant_line + 1))" "$transcript" 2>/dev/null | grep -c 'task-notification') || count=0
+  local count  # the records that copy the system prompt name task notifications without being one
+  count=$(tail -n +"$((last_assistant_line + 1))" "$transcript" 2>/dev/null | grep -v '"type":"\(prompt_snapshot\|api-request-shape\|api-request-blob\|call-started\)"' | grep -c 'task-notification') || count=0
   echo "$count"
 }
 
@@ -1538,6 +1582,7 @@ if [[ "$STOP_HOOK_ACTIVE" == "true" ]]; then
       info "   This usually means the work is complete and checklist was moved to done/"
       info ""
 
+      refuse_if_unsaved
       update_state "$STATE_FILE" ".active = false | .awaiting_checklist_update = false | .completed_at = \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" | .termination_reason = \"checklist_moved\""
 
       emit_signal "ralph-completed" "$(jq -nc --arg reason "checklist_moved" --argjson sessions "$SESSION_NUMBER" --argjson iterations "$TOTAL_ITERATIONS" '{termination_reason: $reason, total_sessions: $sessions, total_iterations: $iterations}')"
@@ -1581,6 +1626,7 @@ if [[ "$STOP_HOOK_ACTIVE" == "true" ]]; then
     info "   Total iterations: $TOTAL_ITERATIONS"
     info ""
 
+    refuse_if_unsaved
     update_state "$STATE_FILE" ".active = false | .executing_on_completion = false | .completed_at = \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" | .termination_reason = \"on_completion_executed\""
 
     emit_signal "ralph-completed" "$(jq -nc --arg reason "on_completion_executed" --argjson sessions "$SESSION_NUMBER" --argjson iterations "$TOTAL_ITERATIONS" '{termination_reason: $reason, total_sessions: $sessions, total_iterations: $iterations}')"
@@ -2217,6 +2263,7 @@ if [[ "$AWAITING_CONFIRMATION" == "true" ]]; then
         info "   No on-completion command configured - loop complete!"
         info ""
 
+        refuse_if_unsaved
         update_state "$STATE_FILE" ".awaiting_confirmation = false | .active = false | .completed_at = \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" | .termination_reason = \"completed_no_on_completion\""
 
         emit_signal "ralph-completed" "$(jq -nc --arg reason "completed_no_on_completion" --argjson sessions "$SESSION_NUMBER" --argjson iterations "$TOTAL_ITERATIONS" '{termination_reason: $reason, total_sessions: $sessions, total_iterations: $iterations}')"
@@ -2247,6 +2294,7 @@ if [[ "$AWAITING_CONFIRMATION" == "true" ]]; then
           }'
         exit 0
       else
+        refuse_if_unsaved
         update_state "$STATE_FILE" ".awaiting_confirmation = false | .active = false | .completed_at = \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" | .termination_reason = \"completed_no_checklist\""
 
         emit_signal "ralph-completed" "$(jq -nc --arg reason "completed_no_checklist" --argjson sessions "$SESSION_NUMBER" --argjson iterations "$TOTAL_ITERATIONS" '{termination_reason: $reason, total_sessions: $sessions, total_iterations: $iterations}')"
